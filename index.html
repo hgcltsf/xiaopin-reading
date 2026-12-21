@@ -118,7 +118,7 @@ textarea:focus{outline:3px solid var(--sun);border-color:var(--blue)}
 <div class="sent serif" id="sent"></div>
 <div class="btns">
 <button id="ps"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9a4 4 0 0 1 0 6"/></svg>句子朗讀</button>
-<button id="pp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8a5 5 0 0 1 0 8M19 5a9 9 0 0 1 0 14"/></svg><span>整段朗讀</span></button>
+<button id="pp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8a5 5 0 0 1 0 8M19 5a9 9 0 0 1 0 14"/></svg><span>整篇朗讀</span></button>
 <button id="ms" class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>唸句子</span></button>
 </div>
 <div class="fb" id="fb"></div>
@@ -180,7 +180,7 @@ const pickVoice=()=>{if(!('speechSynthesis' in window))return;const v=speechSynt
  const vn=document.getElementById('vname');if(vn)vn.textContent=voice?voice.name+'（'+voice.lang+'）':'找不到台灣語音，使用替代語音';
  alt=v.find(x=>/^(zh[-_]CN|cmn)/i.test(x.lang))||v.find(x=>/^zh/i.test(x.lang)&&!/HK|yue/i.test(x.lang+x.name))||null};
 if('speechSynthesis' in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
-function stopSay(){if('speechSynthesis' in window)speechSynthesis.cancel();if(ttsNS)try{ttsNS.stop()}catch(e){}reading=false;$('pp').classList.remove('on2');$('pp').querySelector('span').textContent='整段朗讀'}
+function stopSay(){if('speechSynthesis' in window)speechSynthesis.cancel();if(ttsNS)try{ttsNS.stop()}catch(e){}reading=false;readTok++;$('pp').classList.remove('on2');$('pp').querySelector('span').textContent='整篇朗讀'}
 /* 破音字修正：朗讀前把「著」依詞語換成讀音明確的字（畫面上的文字不變）。
    iPhone 的台灣語音會把「著」「着」都唸成 ㄓㄨˋ（聽起來像「住」），所以改用同音字：
    一般的「著」（跟著、看著）唸 ˙ㄓㄜ，換成「者」；著急、睡著等唸 ㄓㄠˊ，換成「招」；著名、顯著等唸 ㄓㄨˋ，保留「著」。 */
@@ -201,10 +201,17 @@ function say(raw,done){
  fb('no','這個瀏覽器無法播放語音。');
 }
 /* read from the current sentence to the end of its paragraph, moving the highlight */
+/* 整篇朗讀：從目前這句一路唸到文章結尾，一次一句，唸到哪句就標示哪句。
+   Android Chrome 有時不觸發 onend，所以另外用計時器保底，避免停住。 */
+let readTok=0;
 function readPara(){
  if(reading){stopSay();return}
- const p=L[ii].p;reading=true;$('pp').classList.add('on2');$('pp').querySelector('span').textContent='停止朗讀';
- const step=()=>{if(!reading)return;say(L[ii].s,()=>{if(!reading)return;if(ii+1<L.length&&L[ii+1].p===p){ii++;render(true);step()}else stopSay()})};
+ reading=true;$('pp').classList.add('on2');$('pp').querySelector('span').textContent='停止朗讀';
+ const step=()=>{if(!reading)return;const tok=++readTok;let moved=false;
+  const next=()=>{if(moved||tok!==readTok||!reading)return;moved=true;clearTimeout(wd);
+   if(ii+1<L.length){ii++;render(true);setTimeout(step,250)}else stopSay()};
+  const n=norm(L[ii].s).length,wd=setTimeout(next,(n*330/+$('rate').value)+4000);
+  say(L[ii].s,next)};
  step();
 }
 
@@ -225,22 +232,38 @@ function startListen(){
  }
  if(dictState==='pending'){fb('','麥克風功能還在準備中，請等幾秒再按一次「唸句子」。');return}
  if(SR&&!inFrame){
-  const r=new SR();r.lang='zh-TW';r.interimResults=true;r.maxAlternatives=3;r.continuous=!/iPhone|iPad|iPod|Macintosh.*Mobile/.test(navigator.userAgent)&&!(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform));
-  listening={kind:'sr',r,alts:[]};setMic(true);fb('','請開始唸這一句…');
-  r.onresult=e=>{let f='',p='';for(const x of e.results){if(x.isFinal){f+=x[0].transcript;for(const a of x)listening&&listening.alts.push(a.transcript)}else p+=x[0].transcript}heard=f;partial=p;live();
-   if(lcs(cur(),f+p).score>=0.95)stopListen()};
-  r.onerror=e=>{listening=null;setMic(false);clearTimeout(timer);fb('no',(e.error==='not-allowed'||e.error==='service-not-allowed'?'無法使用麥克風。iPhone 請到「設定 > Safari > 麥克風」以及「設定 > 隱私權與安全性 > 語音辨識」允許；電腦請在網址列左邊的圖示允許麥克風。':e.error==='no-speech'?'沒有聽到聲音，請靠近麥克風再試一次。':e.error==='network'?'語音辨識需要連上網路，請確認網路後再試。':'收音發生問題，請再試一次。')+'<span class="heard">錯誤代碼：speech/'+esc(e.error||'unknown')+'</span>')};
-  r.onend=()=>{if(listening&&listening.r===r)finish()};
-  try{r.start()}catch(e){listening=null;setMic(false);fb('no','無法開始收音。<span class="heard">錯誤代碼：speech/'+esc(e.name||e.message||'start')+'</span>')}
-  timer=setTimeout(stopListen,lim);return;
+  const wasSpeaking='speechSynthesis' in window&&(speechSynthesis.speaking||speechSynthesis.pending);
+  listening={kind:'sr',alts:[],retry:0,lim};setMic(true);fb('','請開始唸這一句…');
+  /* 朗讀還在播放時立刻開麥克風，Android 會中斷收音（aborted），所以先停朗讀、稍等再開 */
+  if(wasSpeaking)setTimeout(()=>{if(listening&&listening.kind==='sr')startSR()},400);else startSR();
+  return;
  }
  fb('no',(inFrame?'在 Claude 的 app 裡（特別是 iPhone 的 Claude app），網頁不能使用麥克風，這是 Claude app 的限制。要練習唸句子，請改用網頁版，用 Safari 或 Chrome 開啟。':'這個瀏覽器不支援語音辨識。iPhone 請用 Safari 開啟，電腦和 Android 請用 Chrome 或 Edge 開啟。')+'朗讀功能仍然可以正常使用。<span class="heard">錯誤代碼：'+(inFrame?'frame/no-dictation':'browser/no-speech-recognition')+'</span>');
+}
+const MOBILE=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform));
+function startSR(){
+ const l=listening;if(!l)return;
+ const r=new SR();l.r=r;r.lang='zh-TW';r.interimResults=true;r.maxAlternatives=3;r.continuous=!MOBILE;
+ r.onresult=e=>{if(listening!==l)return;let f='',p='';for(const x of e.results){if(x.isFinal){f+=x[0].transcript;for(const a of x)l.alts.push(a.transcript)}else p+=x[0].transcript}
+  if(f)heard=f;partial=p;live();if(lcs(cur(),heard+partial).score>=0.95)stopListen()};
+ r.onerror=e=>{if(listening!==l)return;
+  if(e.error==='aborted'||e.error==='no-speech'&&l.retry<1){
+   if((heard+partial).trim()){l.done=true;finish();return}
+   if(l.retry<2){l.retry++;l.restart=true;return}
+  }
+  listening=null;setMic(false);clearTimeout(timer);
+  fb('no',(e.error==='not-allowed'||e.error==='service-not-allowed'?'無法使用麥克風。iPhone 請到「設定 > Safari > 麥克風」以及「設定 > 隱私權與安全性 > 語音辨識」允許；Android 請在 Chrome 網址列左邊的圖示允許麥克風。':e.error==='no-speech'?'沒有聽到聲音，請靠近麥克風再試一次。':e.error==='network'?'語音辨識需要連上網路，請確認網路後再試。':e.error==='audio-capture'?'找不到麥克風，或麥克風正被其他 app 使用。':'收音發生問題，請再按一次「唸句子」。')+'<span class="heard">錯誤代碼：speech/'+esc(e.error||'unknown')+'</span>')};
+ r.onend=()=>{if(listening!==l||l.done)return;
+  if(l.restart&&!(heard+partial).trim()){l.restart=false;setTimeout(()=>{if(listening===l)startSR()},300);return}
+  finish()};
+ clearTimeout(timer);timer=setTimeout(stopListen,l.lim);
+ try{r.start()}catch(e){listening=null;setMic(false);fb('no','無法開始收音，請再按一次。<span class="heard">錯誤代碼：speech/'+esc(e.name||e.message||'start')+'</span>')}
 }
 function live(){fb('','<span class="heard">聽到：</span>'+esc((heard+partial).trim()||'…'))}
 async function stopListen(){
  clearTimeout(timer);if(!listening)return;
  if(listening.kind==='dict'){try{await dict.stop()}catch(e){}finish()}
- else{try{listening.r.stop()}catch(e){finish()}}
+ else{const r=listening.r;if(!r){listening=null;setMic(false);return}try{r.stop()}catch(e){finish()}}
 }
 function finish(){
  const l=listening;if(!l)return;listening=null;clearTimeout(timer);setMic(false);
